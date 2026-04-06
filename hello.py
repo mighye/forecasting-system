@@ -148,6 +148,20 @@ def linear_regression_forecast(series, periods=12):
         forecast_series = pd.Series([last_value] * periods, index=forecast_index)
         return forecast_series, pd.Series(dtype=float), {'model_type': 'Fallback (Last Value)'}, None
 
+def _ensure_datetime_forecast_index(forecast_series, history_index):
+    """Force forecast outputs onto a datetime index when the history is dated."""
+    if not isinstance(history_index, pd.DatetimeIndex):
+        return forecast_series
+
+    if isinstance(forecast_series.index, pd.DatetimeIndex):
+        return forecast_series
+
+    inferred_freq = history_index.freq or pd.infer_freq(history_index) or "MS"
+    offset = pd.tseries.frequencies.to_offset(inferred_freq)
+    start = history_index[-1] + offset
+    forecast_index = pd.date_range(start=start, periods=len(forecast_series), freq=inferred_freq)
+    return pd.Series(forecast_series.to_numpy(), index=forecast_index)
+
 def enhanced_holt_winters_forecast(series, periods=12, seasonal_periods=12, 
                                  include_smoothed=True, optimize=True):
     """
@@ -183,6 +197,7 @@ def enhanced_holt_winters_forecast(series, periods=12, seasonal_periods=12,
                 )
                 fit = model.fit()
                 forecast = fit.forecast(periods)
+                forecast = _ensure_datetime_forecast_index(forecast, series.index)
                 best_forecast = forecast
                 best_model = fit
                 metrics['model_type'] = 'Holt-Winters (Additive Seasonality)'
@@ -199,6 +214,7 @@ def enhanced_holt_winters_forecast(series, periods=12, seasonal_periods=12,
                     )
                     fit = model.fit()
                     forecast = fit.forecast(periods)
+                    forecast = _ensure_datetime_forecast_index(forecast, series.index)
                     best_forecast = forecast
                     best_model = fit
                     metrics['model_type'] = 'Holt-Winters (Multiplicative Seasonality)'
@@ -212,6 +228,7 @@ def enhanced_holt_winters_forecast(series, periods=12, seasonal_periods=12,
                     )
                     fit = model.fit()
                     forecast = fit.forecast(periods)
+                    forecast = _ensure_datetime_forecast_index(forecast, series.index)
                     best_forecast = forecast
                     best_model = fit
                     metrics['model_type'] = 'Holt (Additive Trend)'
@@ -228,6 +245,7 @@ def enhanced_holt_winters_forecast(series, periods=12, seasonal_periods=12,
                 )
                 fit = model.fit()
                 forecast = fit.forecast(periods)
+                forecast = _ensure_datetime_forecast_index(forecast, series.index)
                 best_forecast = forecast
                 best_model = fit
                 metrics['model_type'] = 'Holt (Additive Trend)'
@@ -243,6 +261,7 @@ def enhanced_holt_winters_forecast(series, periods=12, seasonal_periods=12,
                     )
                     fit = model.fit()
                     forecast = fit.forecast(periods)
+                    forecast = _ensure_datetime_forecast_index(forecast, series.index)
                     best_forecast = forecast
                     best_model = fit
                     metrics['model_type'] = 'Holt (Multiplicative Trend)'
@@ -256,6 +275,7 @@ def enhanced_holt_winters_forecast(series, periods=12, seasonal_periods=12,
                     )
                     fit = model.fit()
                     forecast = fit.forecast(periods)
+                    forecast = _ensure_datetime_forecast_index(forecast, series.index)
                     best_forecast = forecast
                     best_model = fit
                     metrics['model_type'] = 'Simple Exponential Smoothing'
@@ -271,6 +291,7 @@ def enhanced_holt_winters_forecast(series, periods=12, seasonal_periods=12,
                 )
                 fit = model.fit()
                 forecast = fit.forecast(periods)
+                forecast = _ensure_datetime_forecast_index(forecast, series.index)
                 best_forecast = forecast
                 best_model = fit
                 metrics['model_type'] = 'Simple Exponential Smoothing'
@@ -533,14 +554,25 @@ def forecast_plot(indicator, view_mode, start_year, start_month, end_year, end_m
                 forecast_with_connection = pd.concat([
                     pd.Series([last_val], index=[last_obs]),
                     forecast_series
-                ]).sort_index()
+                ])
 
-                # Clip forecast to the selected date range for visualization
-                forecast_display = forecast_with_connection[
-                    (forecast_with_connection.index >= display_start) &
-                    (forecast_with_connection.index <= display_end)
-                ]
-
+                # Clip forecast to the selected date range for visualization.
+                # Some datasets can produce mixed index types here, so fall back
+                # to the forecast series itself instead of crashing on sort/slice.
+                try:
+                    forecast_with_connection = forecast_with_connection.sort_index()
+                    forecast_display = forecast_with_connection[
+                        (forecast_with_connection.index >= display_start) &
+                        (forecast_with_connection.index <= display_end)
+                    ]
+                except TypeError:
+                    forecast_display = forecast_series[
+                        (forecast_series.index >= display_start) &
+                        (forecast_series.index <= display_end)
+                    ]
+                except Exception:
+                    forecast_display = forecast_series
+    
                 if not forecast_display.empty:
                     ax1.plot(forecast_display.index, forecast_display.values,
                             linewidth=3, color=color, linestyle="--", alpha=0.9,
